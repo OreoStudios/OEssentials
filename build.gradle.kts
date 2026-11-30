@@ -47,10 +47,27 @@ repositories {
     maven("https://repo.triumphteam.dev/snapshots/")
     // FancyLib, FancySitula and FancyAnalytics: the previous fancyplugins.de
     // Maven hostname was retired in 2026. Keep the official replacement.
-    maven("https://repo.fancyinnovations.com/releases")
-    maven("https://repo.fancyinnovations.com/snapshots")
+    maven("https://repo.fancyinnovations.com/releases") {
+        content { includeGroupAndSubgroups("de.oliver") }
+    }
+    maven("https://repo.fancyinnovations.com/snapshots") {
+        content { includeGroupAndSubgroups("de.oliver") }
+    }
     maven("https://repo.lushplugins.org/releases")
     maven("https://repo.viaversion.com/")
+    // Floodgate snapshots are published by OpenCollab. Never probe unrelated
+    // repositories for them: an HTTP 5xx can abort resolution before fallback.
+    exclusiveContent {
+        forRepository {
+            maven("https://repo.opencollab.dev/maven-snapshots/") {
+                name = "OpenCollabFloodgateSnapshots"
+                mavenContent { snapshotsOnly() }
+            }
+        }
+        filter {
+            includeVersionByRegex("org.geysermc.floodgate", ".*", ".*-SNAPSHOT")
+        }
+    }
     maven("https://repo.opencollab.dev/main/")
 }
 
