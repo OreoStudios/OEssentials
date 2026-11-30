@@ -1,0 +1,52 @@
+name: Publish OEssentials 7.1.9
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-7.1.9.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-oessentials-7.1.9
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: d164149338a7726bf228643c52f7d5ff3deebf52
+      RUN_ID: '46373888787'
+      TAG: v7.1.9
+    steps:
+      - name: Verify the successful main build and download its plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
+          gh run download "$RUN_ID" --name oessentials-plugin-jar --dir release
+          test -s release/OEssentials-7.1.9.jar
+          unzip -tq release/OEssentials-7.1.9.jar
+          unzip -p release/OEssentials-7.1.9.jar plugin.yml | grep -Eq '^version: *["\x27]?7\.1\.9(["\x27])? *$' || unzip -p release/OEssentials-7.1.9.jar plugin.yml | grep -F '7.1.9'
+      - name: Publish the verified plugin JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to retarget it."
+            exit 1
+          fi
+          gh release create "$TAG" release/OEssentials-7.1.9.jar --target "$SOURCE_SHA" --title "OEssentials 7.1.9" --generate-notes --latest
+          gh release view "$TAG" --json url,assets,tagName
