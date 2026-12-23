@@ -29,11 +29,20 @@ import org.joml.Quaternionf;
 import java.util.Collection;
 import java.util.UUID;
 
+/**
+ * Hologram backed by a server-side display entity.
+ * <p>
+ * On Folia the display belongs to the region it stands in, and each player to theirs. Work on the
+ * display is therefore handed to the display's region, and work on a player to the player's region.
+ * Showing or hiding needs both at once, so it only happens while one region owns the two; otherwise
+ * it is left to the next periodic visibility check. On Paper everything still runs inline.
+ */
 public final class HologramImpl extends Hologram {
 
     private static final @Nullable NmsHologramBridge TEXT_BRIDGE = loadTextBridge();
-    private @Nullable UUID entityUuid;
-    private int entityId = -1;
+    // Volatile: read from the regions of the players looking at the hologram.
+    private volatile @Nullable UUID entityUuid;
+    private volatile int entityId = -1;
 
     public HologramImpl(@NotNull final HologramData data) {
         super(data);
@@ -58,17 +67,23 @@ public final class HologramImpl extends Hologram {
             return;
         }
 
-        Display display = getDisplayEntity();
-        if (display == null) {
-            removeStaleDisplays(location);
-            display = switch (data.getType()) {
-                case TEXT -> (Display) location.getWorld().spawnEntity(location, EntityType.TEXT_DISPLAY);
-                case ITEM -> (Display) location.getWorld().spawnEntity(location, EntityType.ITEM_DISPLAY);
-                case BLOCK -> (Display) location.getWorld().spawnEntity(location, EntityType.BLOCK_DISPLAY);
-            };
-            entityUuid = display.getUniqueId();
-            entityId = display.getEntityId();
+        if (getDisplayEntity() != null) {
+            update();
+            return;
         }
+        if (!OreScheduler.owns(location)) {
+            OreScheduler.runAtLocation(OHolograms.get().getPlugin(), location, this::create);
+            return;
+        }
+
+        removeStaleDisplays(location);
+        final Display display = switch (data.getType()) {
+            case TEXT -> (Display) location.getWorld().spawnEntity(location, EntityType.TEXT_DISPLAY);
+            case ITEM -> (Display) location.getWorld().spawnEntity(location, EntityType.ITEM_DISPLAY);
+            case BLOCK -> (Display) location.getWorld().spawnEntity(location, EntityType.BLOCK_DISPLAY);
+        };
+        entityUuid = display.getUniqueId();
+        entityId = display.getEntityId();
 
         display.setPersistent(false);
         display.addScoreboardTag("oe_hologram");
@@ -81,7 +96,11 @@ public final class HologramImpl extends Hologram {
     protected void delete() {
         Entity entity = resolveEntity();
         if (entity != null) {
-            entity.remove();
+            if (OreScheduler.owns(entity)) {
+                entity.remove();
+            } else {
+                OreScheduler.runForEntity(OHolograms.get().getPlugin(), entity, entity::remove);
+            }
         }
         entityUuid = null;
         entityId = -1;
@@ -93,15 +112,17 @@ public final class HologramImpl extends Hologram {
         if (display == null) {
             return;
         }
+        if (!OreScheduler.owns(display)) {
+            OreScheduler.runForEntity(OHolograms.get().getPlugin(), display, this::update);
+            return;
+        }
 
         final Location location = normalizedDisplayLocation();
         if (location.getWorld() == null || !location.isWorldLoaded()) {
             return;
         }
 
-        if (OreScheduler.isFolia()) {
-            display.teleportAsync(location);
-        } else {
+        if (!OreScheduler.isFolia()) {
             display.teleport(location);
         }
 
@@ -144,15 +165,31 @@ public final class HologramImpl extends Hologram {
                     new Quaternionf()
             ));
         }
+
+        // Last on Folia: a move to another region takes the display away from this thread.
+        if (OreScheduler.isFolia() && !display.getLocation().equals(location)) {
+            display.teleportAsync(location);
+        }
     }
 
     @Override
     protected boolean show(@NotNull final Player player) {
-        if (!new HologramShowEvent(this, player).callEvent()) {
+        if (!OreScheduler.owns(player)) {
+            OreScheduler.runForEntity(OHolograms.get().getPlugin(), player, () -> show(player));
             return false;
         }
 
         Display display = getDisplayEntity();
+        if (display == null ? !OreScheduler.owns(normalizedDisplayLocation()) : !OreScheduler.owns(display)) {
+            // Another region has the hologram, so this player is too far to see it yet.
+            return false;
+        }
+
+        if (!new HologramShowEvent(this, player).callEvent()) {
+            return false;
+        }
+
+        display = getDisplayEntity();
         if (display == null) {
             create();
             display = getDisplayEntity();
@@ -176,6 +213,11 @@ public final class HologramImpl extends Hologram {
 
     @Override
     protected boolean hide(@NotNull final Player player) {
+        if (!OreScheduler.owns(player)) {
+            OreScheduler.runForEntity(OHolograms.get().getPlugin(), player, () -> hide(player));
+            return false;
+        }
+
         if (!new HologramHideEvent(this, player).callEvent()) {
             return false;
         }
@@ -184,6 +226,12 @@ public final class HologramImpl extends Hologram {
         if (entity == null) {
             viewers.remove(player.getUniqueId());
             return false;
+        }
+        if (!OreScheduler.owns(entity)) {
+            // Too far to be on the player's screen. If they come back without being allowed to see
+            // it, forceUpdateShownStateFor hides the entity then.
+            viewers.remove(player.getUniqueId());
+            return true;
         }
 
         player.hideEntity(OHolograms.get().getPlugin(), entity);
@@ -196,6 +244,10 @@ public final class HologramImpl extends Hologram {
         if (!isViewer(player)) {
             return;
         }
+        if (!OreScheduler.owns(player)) {
+            OreScheduler.runForEntity(OHolograms.get().getPlugin(), player, () -> refresh(player));
+            return;
+        }
 
         Display display = getDisplayEntity();
         if (display == null) {
@@ -205,13 +257,16 @@ public final class HologramImpl extends Hologram {
             }
             return;
         }
+        if (!OreScheduler.owns(display)) {
+            return;
+        }
 
         if (display instanceof TextDisplay textDisplay) {
             final var baseText = getShownText(null);
             final var playerText = getShownText(player);
             textDisplay.text(baseText);
             if (TEXT_BRIDGE != null && playerText != null && !playerText.equals(baseText)) {
-                TEXT_BRIDGE.sendTextDisplayText(player, entityId, playerText);
+                TEXT_BRIDGE.sendTextDisplayText(player, display.getEntityId(), playerText);
             }
         }
 
@@ -222,18 +277,32 @@ public final class HologramImpl extends Hologram {
 
     @Override
     public void forceUpdateShownStateFor(@NotNull Player player) {
+        if (!OreScheduler.owns(player)) {
+            OreScheduler.runForEntity(OHolograms.get().getPlugin(), player, () -> forceUpdateShownStateFor(player));
+            return;
+        }
+
         if (isViewer(player) && resolveEntity() == null) {
             viewers.remove(player.getUniqueId());
         }
 
         super.forceUpdateShownStateFor(player);
+
+        // Displays are visible by default, and hide() cannot reach one that another region owns.
+        if (OreScheduler.isFolia() && !isViewer(player)) {
+            Entity entity = resolveEntity();
+            if (entity != null && OreScheduler.owns(entity) && player.canSee(entity)) {
+                player.hideEntity(OHolograms.get().getPlugin(), entity);
+            }
+        }
     }
 
     private @Nullable Entity resolveEntity() {
-        if (entityUuid == null) {
+        final UUID uuid = entityUuid;
+        if (uuid == null) {
             return null;
         }
-        return org.bukkit.Bukkit.getEntity(entityUuid);
+        return org.bukkit.Bukkit.getEntity(uuid);
     }
 
     private @NotNull Location normalizedDisplayLocation() {

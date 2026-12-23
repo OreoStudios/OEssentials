@@ -259,8 +259,8 @@ public class PlayerNametagManager implements Listener {
 
         // All layers share the same X/Z as the player → same region chunk.
         // Spawn everything in one callback to avoid the multi-callback race.
-        Location base = owner.getLocation();
-        OreScheduler.runAtLocation(plugin, base, () -> {
+        // The owner's own region, because the text and visibility conditions read the owner.
+        OreScheduler.runForEntity(plugin, owner, () -> {
             pendingSpawn.remove(owner.getUniqueId());
 
             if (!owner.isOnline()) return;
@@ -288,7 +288,12 @@ public class PlayerNametagManager implements Listener {
             // hide it from players who should NOT see it.
             for (Player viewer : Bukkit.getOnlinePlayers()) {
                 boolean eligible = shouldViewerSee(owner, viewer);
-                if (eligible) {
+                if (OreScheduler.isFolia()) {
+                    // Hidden by default there (see configureEntity): only eligible viewers need a call.
+                    if (eligible && currentViewers.add(viewer.getUniqueId())) {
+                        showNametag(entityIds, viewer, currentViewers);
+                    }
+                } else if (eligible) {
                     currentViewers.add(viewer.getUniqueId());
                     // Entity is already visible — no showEntity call needed.
                 } else {
@@ -303,6 +308,8 @@ public class PlayerNametagManager implements Listener {
 
     private void configureEntity(TextDisplay display, NametageLayerConfig layer, Player owner) {
         display.setPersistent(false);
+        // A viewer in another region cannot be told to hide this entity, so start hidden instead.
+        if (OreScheduler.isFolia()) display.setVisibleByDefault(false);
         display.setGravity(false);
         display.setInvulnerable(true);
         display.setBillboard(Display.Billboard.CENTER);
@@ -401,6 +408,10 @@ public class PlayerNametagManager implements Listener {
 
     /** Updates text content for one player's nametag. Only sends a packet when text actually changed. */
     private void updateTextFor(Player owner) {
+        if (!OreScheduler.owns(owner)) {
+            OreScheduler.runForEntity(plugin, owner, () -> updateTextFor(owner));
+            return;
+        }
         List<UUID> entityUuids = ownerToEntities.get(owner.getUniqueId());
         if (entityUuids == null) return;
 
@@ -427,6 +438,10 @@ public class PlayerNametagManager implements Listener {
      * relative to this owner's nametag.
      */
     private void updateViewersFor(Player owner) {
+        if (!OreScheduler.owns(owner)) {
+            OreScheduler.runForEntity(plugin, owner, () -> updateViewersFor(owner));
+            return;
+        }
         List<UUID> entityUuids = ownerToEntities.get(owner.getUniqueId());
         if (entityUuids == null) return;
 
@@ -437,15 +452,14 @@ public class PlayerNametagManager implements Listener {
         }
 
         // Clean up viewers who left
-        currentViewers.removeIf(viewerUuid -> {
+        for (UUID viewerUuid : currentViewers) {
             Player viewer = Bukkit.getPlayer(viewerUuid);
-            if (viewer == null) return true;
-            if (!owner.getWorld().equals(viewer.getWorld()) || !shouldViewerSee(owner, viewer)) {
-                hideNametag(entityUuids, viewer);
-                return true;
+            if (viewer == null) {
+                currentViewers.remove(viewerUuid);
+            } else if (!owner.getWorld().equals(viewer.getWorld()) || !shouldViewerSee(owner, viewer)) {
+                hideNametag(entityUuids, viewer, currentViewers);
             }
-            return false;
-        });
+        }
     }
 
     private void processDirtyOwners(List<Player> online) {
@@ -481,14 +495,18 @@ public class PlayerNametagManager implements Listener {
         boolean shouldShow = shouldViewerSee(owner, viewer);
         UUID viewerId = viewer.getUniqueId();
         if (shouldShow && currentViewers.add(viewerId)) {
-            showNametag(entityUuids, viewer);
-        } else if (!shouldShow && currentViewers.remove(viewerId)) {
-            hideNametag(entityUuids, viewer);
+            showNametag(entityUuids, viewer, currentViewers);
+        } else if (!shouldShow && currentViewers.contains(viewerId)) {
+            hideNametag(entityUuids, viewer, currentViewers);
         }
     }
 
     private void updateVisibilityForViewer(Player viewer) {
         if (viewer == null || !viewer.isOnline()) return;
+        if (!OreScheduler.owns(viewer)) {
+            OreScheduler.runForEntity(plugin, viewer, () -> updateVisibilityForViewer(viewer));
+            return;
+        }
         UUID viewerId = viewer.getUniqueId();
         for (Player owner : viewer.getWorld().getPlayers()) {
             List<UUID> entityUuids = ownerToEntities.get(owner.getUniqueId());
@@ -502,9 +520,10 @@ public class PlayerNametagManager implements Listener {
             List<UUID> entityUuids = ownerToEntities.get(entry.getKey());
             if (owner == null || entityUuids == null || !owner.getWorld().equals(viewer.getWorld()) || !shouldViewerSee(owner, viewer)) {
                 if (entityUuids != null) {
-                    hideNametag(entityUuids, viewer);
+                    hideNametag(entityUuids, viewer, entry.getValue());
+                } else {
+                    entry.getValue().remove(viewerId);
                 }
-                entry.getValue().remove(viewerId);
             }
         }
     }
@@ -528,16 +547,20 @@ public class PlayerNametagManager implements Listener {
         if (viewer == null) return;
         UUID viewerId = viewer.getUniqueId();
         for (Map.Entry<UUID, Set<UUID>> entry : ownerToViewers.entrySet()) {
-            if (!entry.getValue().remove(viewerId)) continue;
+            if (!entry.getValue().contains(viewerId)) continue;
             List<UUID> entityUuids = ownerToEntities.get(entry.getKey());
             if (entityUuids != null) {
-                hideNametag(entityUuids, viewer);
+                hideNametag(entityUuids, viewer, entry.getValue());
+            } else {
+                entry.getValue().remove(viewerId);
             }
         }
     }
 
     private boolean shouldViewerSee(Player owner, Player viewer) {
         if (!owner.isOnline()) return false;
+        // Two players in different Folia regions are too far apart, and only one can be read here.
+        if (!OreScheduler.owns(owner) || !OreScheduler.owns(viewer)) return false;
         if (!showToSelf && viewer.getUniqueId().equals(owner.getUniqueId())) return false;
         // Respect the owner's own toggle
         if (toggleStore != null && toggleStore.isToggledOff(owner.getUniqueId())) return false;
@@ -566,22 +589,39 @@ public class PlayerNametagManager implements Listener {
         return anyLayerVisible;
     }
 
-    private void showNametag(List<UUID> entityUuids, Player viewer) {
-        for (UUID entityUuid : entityUuids) {
-            org.bukkit.entity.Entity entity = Bukkit.getEntity(entityUuid);
-            if (entity != null) {
-                OreScheduler.runForEntity(plugin, viewer, () -> viewer.showEntity(plugin, entity));
+    // On Folia, showEntity/hideEntity only work while one region owns both the viewer and the
+    // nametag. When it does not, currentViewers is left saying what the client really has, so that
+    // the next visibility sweep tries again.
+
+    private void showNametag(List<UUID> entityUuids, Player viewer, Set<UUID> currentViewers) {
+        OreScheduler.runForEntity(plugin, viewer, () -> {
+            for (UUID entityUuid : entityUuids) {
+                org.bukkit.entity.Entity entity = Bukkit.getEntity(entityUuid);
+                if (entity == null) continue;
+                if (OreScheduler.owns(entity)) {
+                    viewer.showEntity(plugin, entity);
+                } else {
+                    currentViewers.remove(viewer.getUniqueId());
+                }
             }
-        }
+        });
     }
 
-    private void hideNametag(List<UUID> entityUuids, Player viewer) {
-        for (UUID entityUuid : entityUuids) {
-            org.bukkit.entity.Entity entity = Bukkit.getEntity(entityUuid);
-            if (entity != null) {
-                OreScheduler.runForEntity(plugin, viewer, () -> viewer.hideEntity(plugin, entity));
+    private void hideNametag(List<UUID> entityUuids, Player viewer, Set<UUID> currentViewers) {
+        if (!OreScheduler.isFolia()) currentViewers.remove(viewer.getUniqueId());
+        OreScheduler.runForEntity(plugin, viewer, () -> {
+            boolean hidden = true;
+            for (UUID entityUuid : entityUuids) {
+                org.bukkit.entity.Entity entity = Bukkit.getEntity(entityUuid);
+                if (entity == null) continue;
+                if (OreScheduler.owns(entity)) {
+                    viewer.hideEntity(plugin, entity);
+                } else {
+                    hidden = false;
+                }
             }
-        }
+            if (hidden && OreScheduler.isFolia()) currentViewers.remove(viewer.getUniqueId());
+        });
     }
 
     // ── Per-viewer personal scoreboards ──────────────────────────────────────
@@ -600,6 +640,8 @@ public class PlayerNametagManager implements Listener {
 
     /** Per-viewer private scoreboards that hold the vanilla-name-hiding team. */
     private final ConcurrentHashMap<UUID, Scoreboard> viewerBoards = new ConcurrentHashMap<>();
+    /** Does the same by packets on Folia, which has no scoreboard API. */
+    private final FoliaNameHider foliaNameHider = new FoliaNameHider(VANILLA_HIDE_TEAM);
 
     private Scoreboard getOrCreateViewerBoard(Player viewer) {
         return viewerBoards.computeIfAbsent(viewer.getUniqueId(), k -> {
@@ -631,6 +673,11 @@ public class PlayerNametagManager implements Listener {
     }
 
     private void applyVanillaNameHiding(Player viewer) {
+        if (OreScheduler.isFolia()) {
+            OreScheduler.runForEntity(plugin, viewer, () -> foliaNameHider.apply(viewer));
+            return;
+        }
+
         Scoreboard board = getOrCreateViewerBoard(viewer);
 
         Team team = ensureVanillaHideTeam(board);
@@ -671,6 +718,10 @@ public class PlayerNametagManager implements Listener {
     }
 
     private void addVanillaHiddenEntryForAllViewers(String playerName) {
+        if (OreScheduler.isFolia()) {
+            refreshVanillaNameHiding();
+            return;
+        }
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             addVanillaHiddenEntry(viewer, playerName);
         }
@@ -707,6 +758,12 @@ public class PlayerNametagManager implements Listener {
     }
 
     private void restoreVanillaNames() {
+        if (OreScheduler.isFolia()) {
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                OreScheduler.runForEntity(plugin, viewer, () -> foliaNameHider.restore(viewer));
+            }
+            return;
+        }
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             try {
                 // Restore the main scoreboard so team-hiding is gone
@@ -731,6 +788,12 @@ public class PlayerNametagManager implements Listener {
                 continue;
             }
 
+            // Folia does not fire PlayerChangedWorldEvent, so the change is noticed here.
+            if (OreScheduler.isFolia() && previous != null && previous.getWorld() != current.getWorld()) {
+                refreshAfterWorldChange(owner);
+                continue;
+            }
+
             Set<UUID> viewers = ownerToViewers.get(owner.getUniqueId());
 
             for (int i = 0; i < entityUuids.size() && i < layers.size(); i++) {
@@ -745,10 +808,18 @@ public class PlayerNametagManager implements Listener {
                 // Server-side teleport — keeps entity position correct so new viewers
                 // see the nametag at the right spot immediately (no stale-position bug).
                 if (OreScheduler.isFolia()) {
-                    entity.teleportAsync(target);
-                } else {
-                    OreScheduler.runForEntity(plugin, entity, () -> entity.teleport(target));
+                    // Even the entity id may only be read from the entity's region.
+                    OreScheduler.runForEntity(plugin, entity, () -> {
+                        int entityId = entity.getEntityId();
+                        entity.teleportAsync(target);
+                        if (PACKET_EVENTS_AVAILABLE && viewers != null && !viewers.isEmpty()) {
+                            NametagTeleportPackets.send(viewers, entityId,
+                                    target.getX(), target.getY(), target.getZ());
+                        }
+                    });
+                    continue;
                 }
+                OreScheduler.runForEntity(plugin, entity, () -> entity.teleport(target));
 
                 // PacketEvents per-viewer smooth teleport — sends a direct position packet
                 // to every current viewer so movement is interpolated client-side each tick.
@@ -796,6 +867,7 @@ public class PlayerNametagManager implements Listener {
             viewers.remove(uuid);
         }
         nextViewerRefreshAtMs.remove(uuid);
+        foliaNameHider.forget(uuid);
         removeVanillaHiddenEntryForAllViewers(event.getPlayer().getName());
     }
 
@@ -805,14 +877,15 @@ public class PlayerNametagManager implements Listener {
         Player player = event.getPlayer();
 
         // Despawn and re-spawn in the new world
-        OreScheduler.runLater(plugin, () -> {
-            if (player.isOnline()) {
-                removeViewerFromAllOwners(player);
-                spawnNametag(player);
-                updateVisibilityForViewer(player);
-                markOwnerDirty(player.getUniqueId());
-            }
-        }, 5L);
+        OreScheduler.runLater(plugin, () -> refreshAfterWorldChange(player), 5L);
+    }
+
+    private void refreshAfterWorldChange(Player player) {
+        if (!player.isOnline()) return;
+        removeViewerFromAllOwners(player);
+        spawnNametag(player);
+        updateVisibilityForViewer(player);
+        markOwnerDirty(player.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

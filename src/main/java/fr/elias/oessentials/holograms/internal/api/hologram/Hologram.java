@@ -4,6 +4,7 @@ import fr.elias.oessentials.holograms.internal.api.data.HologramData;
 import fr.elias.oessentials.holograms.internal.api.data.TextHologramData;
 import fr.elias.oessentials.holograms.internal.api.data.property.Visibility;
 import fr.elias.oessentials.platform.config.NametageCondition;
+import fr.elias.oessentials.platform.scheduling.OreScheduler;
 import fr.elias.oessentials.shared.MiniMessageCompat;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -374,6 +375,8 @@ public abstract class Hologram {
             parserPlayer = getViewers().stream()
                     .map(Bukkit::getPlayer)
                     .filter(Objects::nonNull)
+                    // Placeholders read the player, which Folia only allows from the player's region.
+                    .filter(OreScheduler::owns)
                     .findFirst()
                     .orElse(null);
         }

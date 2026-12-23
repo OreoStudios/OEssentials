@@ -1,5 +1,6 @@
 package fr.elias.oessentials.commands.internal.near;
 
+import fr.elias.oessentials.platform.scheduling.OreScheduler;
 import fr.elias.oessentials.OEssentials;
 import fr.elias.oessentials.platform.ui.ItemBuilder;
 import fr.minuskube.inv.ClickableItem;
@@ -97,8 +98,15 @@ public class NearGuiProvider implements InventoryProvider {
 
             items.add(ClickableItem.of(skull, e -> {
                 if (!p.hasPermission("oreo.tp")) return;
-                p.teleport(other.getLocation());
-                p.sendMessage("§aTeleported to §b" + other.getName() + "§a.");
+                String success = "§aTeleported to §b" + other.getName() + "§a.";
+                if (OreScheduler.isFolia()) {
+                    p.teleportAsync(other.getLocation()).thenAccept(ok -> {
+                        if (ok) p.sendMessage(success);
+                    });
+                } else {
+                    p.teleport(other.getLocation());
+                    p.sendMessage(success);
+                }
             }));
         }
 

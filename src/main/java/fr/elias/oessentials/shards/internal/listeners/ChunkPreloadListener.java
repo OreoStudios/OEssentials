@@ -100,9 +100,9 @@ public class ChunkPreloadListener implements Listener {
                         ? "world" : plugin.getServer().getWorlds().get(0).getName();
                 World world = Bukkit.getWorld(worldName);
                 if (world != null) {
-                    // Load chunk
-                    world.getChunkAt((int) x >> 4, (int) z >> 4);
-                    plugin.getLogger().info(String.format("[ShardPreload] ✓ Chunks loaded for %s", playerId));
+                    // Load chunk (async: on Folia this thread does not own it)
+                    world.getChunkAtAsync((int) x >> 4, (int) z >> 4).thenAccept(chunk ->
+                            plugin.getLogger().info(String.format("[ShardPreload] ✓ Chunks loaded for %s", playerId)));
                 }
             });
 
@@ -120,18 +120,31 @@ public class ChunkPreloadListener implements Listener {
             // This player just transferred! Teleport them to the correct position
             OreScheduler.runLaterForEntity(plugin, player, () -> {
                 World world = player.getWorld();
+                if (!OreScheduler.isFolia()) {
+                    player.teleport(surfaceAt(world, teleport));
+                    logTeleported(player);
+                    return;
+                }
 
-                // Get the correct Y coordinate (highest block)
-                double y = world.getHighestBlockYAt((int) teleport.x, (int) teleport.z) + 1;
-
-                Location targetLoc = new Location(world, teleport.x, y, teleport.z);
-                player.teleport(targetLoc);
-
-                plugin.getLogger().info(String.format("[ShardPreload] ✓ Teleported %s to correct position after transfer",
-                        player.getName()));
-
+                // Only the destination region may read its blocks.
+                Location column = new Location(world, teleport.x, 0, teleport.z);
+                world.getChunkAtAsync(column).thenRun(() -> OreScheduler.runAtLocation(plugin, column, () ->
+                        player.teleportAsync(surfaceAt(world, teleport)).thenAccept(ok -> {
+                            if (ok) logTeleported(player);
+                        })));
             }, 5L); // Wait 5 ticks for player to fully load
         }
+    }
+
+    /** On top of the highest block of the column. */
+    private static Location surfaceAt(World world, PendingTeleport teleport) {
+        double y = world.getHighestBlockYAt((int) teleport.x, (int) teleport.z) + 1;
+        return new Location(world, teleport.x, y, teleport.z);
+    }
+
+    private void logTeleported(Player player) {
+        plugin.getLogger().info(String.format("[ShardPreload] ✓ Teleported %s to correct position after transfer",
+                player.getName()));
     }
 
     private static class PendingTeleport {
