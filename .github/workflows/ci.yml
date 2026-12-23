@@ -76,6 +76,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          # Keeps the UltimateChristmas dependencies between runs.
+          cache: maven
+          cache-dependency-path: .ci/ultimate-christmas/pom.xml
       - name: Configure Gradle and optional Develocity Build Scan
         uses: gradle/actions/setup-gradle@v6
         with:
@@ -90,8 +93,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mvn -B -ntp -f .ci/ultimate-christmas/pom.xml -DskipTests \
-            -Dpython.executable=python3 package
+          # A Maven repository can drop a download. Try again: files already fetched are kept.
+          for attempt in 1 2 3; do
+            if mvn -B -ntp -f .ci/ultimate-christmas/pom.xml -DskipTests \
+              -Dpython.executable=python3 package; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::UltimateChristmas failed to build after $attempt attempts"
+              exit 1
+            fi
+            echo "::warning::UltimateChristmas build attempt $attempt failed, trying again"
+            sleep $((attempt * 15))
+          done
           mkdir -p libs
           # Gradle currently references this historical file path.
           cp .ci/ultimate-christmas/target/UltimateChristmas-4.1.1.jar \
