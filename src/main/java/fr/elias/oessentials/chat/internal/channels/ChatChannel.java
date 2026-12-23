@@ -174,6 +174,11 @@ public class ChatChannel {
     }
 
 
+    /** Everybody may read it, wherever they are. */
+    public boolean isOpen() {
+        return (viewPermission == null || viewPermission.isEmpty()) && scope != ChannelScope.RANGE;
+    }
+
     public boolean canJoin(Player player) {
         return joinPermission == null || joinPermission.isEmpty() || player.hasPermission(joinPermission);
     }

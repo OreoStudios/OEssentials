@@ -2,14 +2,16 @@ package fr.elias.oessentials.discord.lifecycle;
 
 import dev.oreo.modulith.core.PluginModule;
 import fr.elias.oessentials.platform.modularity.ManagedModule;
+import fr.elias.oessentials.mute.lifecycle.MuteSystemServices;
 import fr.elias.oessentials.configuration.lifecycle.ConfigurationServices;
 import fr.elias.oessentials.economy.lifecycle.EconomyServices;
 import fr.elias.oessentials.storage.lifecycle.StorageServices;
 
-@PluginModule(value = "discord-integration", dependencies = {"configuration::services", "economy::services", "storage::services"}, after = {"mute-system"}, optional = true)
+@PluginModule(value = "discord-integration", dependencies = {"configuration::services", "economy::services", "storage::services", "mute-system::services"}, optional = true)
 public final class DiscordIntegrationModule extends ManagedModule implements DiscordIntegrationServices {
     private fr.elias.oessentials.discord.internal.DiscordModerationNotifier discordMod;
     private fr.elias.oessentials.discord.internal.discordbot.DiscordLinkManager discordLinkManager;
+    private fr.elias.oessentials.discord.api.BotQuestions botQuestions;
 
     @Override
     protected void start() {
@@ -17,6 +19,7 @@ public final class DiscordIntegrationModule extends ManagedModule implements Dis
         registerReloadStep(10, "discord", this::reloadDiscord);
     }
 
+    @Override public fr.elias.oessentials.discord.api.BotQuestions getBotQuestions() { return botQuestions; }
     @Override public fr.elias.oessentials.discord.internal.DiscordModerationNotifier getDiscordMod() { return discordMod; }
     @Override public fr.elias.oessentials.discord.internal.discordbot.DiscordLinkManager getDiscordLinkManager() { return discordLinkManager; }
 
@@ -47,8 +50,12 @@ public final class DiscordIntegrationModule extends ManagedModule implements Dis
 
         var linkCmd = new fr.elias.oessentials.discord.internal.discordbot.DiscordLinkCommand(discordLinkManager);
         services(ConfigurationServices.class).getCommands().registerLegacy("discord", linkCmd, linkCmd);
+        var profiles = new fr.elias.oessentials.discord.internal.profile.PlayerProfiles(plugin,
+                new fr.elias.oessentials.discord.internal.profile.ProfileSections(plugin, services(StorageServices.class).getHomes(),
+                        services(StorageServices.class)::getPlayerLocator, services(MuteSystemServices.class).getMuteService()));
+        this.botQuestions = new fr.elias.oessentials.discord.internal.profile.ProfileAnswers(plugin, profiles);
         services(ConfigurationServices.class).getCommands().registerLegacy("oe-discord",
-                new fr.elias.oessentials.discord.internal.discordbot.DiscordRconExtension(services(StorageServices.class).getHomes(), services(EconomyServices.class).getDatabase() == null ? null : services(EconomyServices.class)::storedBalance));
+                new fr.elias.oessentials.discord.internal.discordbot.DiscordRconExtension(services(StorageServices.class).getHomes(), services(EconomyServices.class).getDatabase() == null ? null : services(EconomyServices.class)::storedBalance, profiles));
     }
 
     /** /oereload step (moved from ReloadAllCommand). */

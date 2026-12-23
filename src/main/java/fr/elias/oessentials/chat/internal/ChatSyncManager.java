@@ -25,6 +25,9 @@ public class ChatSyncManager {
     private static final String EXCHANGE_NAME = "chat_sync";
     private static final String EX_CHANNEL_MSG = "CHANMSG";
     private static final String EX_CHANNEL_SYS = "CHANSYS";
+    private static final String LIMITED = "#limited";
+    /** The server id of messages that OreoBot sends. */
+    private static final String DISCORD = "DISCORD";
 
     private static final UUID SERVER_ID = UUID.randomUUID();
 
@@ -33,6 +36,9 @@ public class ChatSyncManager {
 
     private Connection rabbitConnection;
     private Channel rabbitChannel;
+    private OreoBotSocket socket;
+    private static final java.util.regex.Pattern BOT_QUEUE = java.util.regex.Pattern.compile("[A-Za-z0-9._-]{1,200}");
+    private volatile fr.elias.oessentials.discord.api.BotQuestions questions;
     private boolean enabled;
 
     public ChatSyncManager(boolean enabled, String rabbitUri) {
@@ -69,6 +75,81 @@ public class ChatSyncManager {
         }
     }
 
+    /** Chat sync through OreoBot's WebSocket instead of RabbitMQ. */
+    public static ChatSyncManager overWebSocket(String url, String token, MuteService muteService,
+                                                ChatChannelManager channelManager, java.util.logging.Logger log) {
+        var manager = new ChatSyncManager(false, "", muteService, channelManager);
+        manager.socket = new OreoBotSocket(url, token, manager::receive, log);
+        manager.enabled = true;
+        return manager;
+    }
+
+    /** What OreoBot may ask, over either transport. */
+    public void setBotQuestions(fr.elias.oessentials.discord.api.BotQuestions questions) {
+        this.questions = questions;
+        if (socket != null) socket.setQuestions(questions);
+    }
+
+    /**
+     * A question of OreoBot over RabbitMQ: {@code CTRL;;ASK;;<id>;;<queue>;;<question>}. The answers go
+     * to that queue only, not to the other servers. The first one, {@code WAIT}, comes at once: it tells
+     * the bot how many servers will answer.
+     */
+    private void answer(String msg) {
+        String[] parts = msg.split(";;", 5);
+        if (socket != null || parts.length < 5 || !BOT_QUEUE.matcher(parts[3]).matches()) return;
+        var answers = questions;
+        var answer = answers == null ? null : answers.answer(parts[4]);
+        if (answer == null) return;
+        reply(parts[3], parts[2], "WAIT");
+        answer.whenComplete((json, problem) -> {
+            if (problem != null) Bukkit.getLogger().warning("[OreoBot] Could not answer: "
+                    + fr.elias.oessentials.shared.Throwables.describe(problem));
+            reply(parts[3], parts[2], json == null ? "" : json);
+        });
+    }
+
+    private void reply(String queue, String id, String text) {
+        try {
+            synchronized (this) {
+                rabbitChannel.basicPublish("", queue, null, ("ANSWER;;" + id + ";;" + text).getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException | com.rabbitmq.client.AlreadyClosedException lost) {
+            Bukkit.getLogger().warning("[OreoBot] Could not send an answer: " + lost.getMessage());
+        }
+    }
+
+    public boolean isEnabled() { return enabled; }
+
+    private void send(String payload) throws IOException {
+        if (socket != null) socket.send(payload);
+        else synchronized (this) { // a RabbitMQ channel must not publish from two threads at once
+            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** START or STOP of this server. */
+    public void publishServerEvent(String kind) {
+        publishGameEvent(kind, new UUID(0L, 0L), "", "");
+    }
+
+    /**
+     * Something that happened in the game, for OreoBot. It is a control message because every
+     * released version ignores those it does not know.
+     *
+     * Payload: CTRL;;EVENT;;{SERVER_ID};;{UUID};;{kind};;{b64(server)};;{b64(name)};;{b64(text)}
+     */
+    public void publishGameEvent(String kind, UUID playerId, String playerName, String text) {
+        if (!enabled) return;
+        try {
+            send("CTRL;;EVENT;;" + SERVER_ID + ";;" + playerId + ";;" + kind
+                    + ";;" + b64(OEssentials.get().getServerConfig().serverName())
+                    + ";;" + b64(playerName) + ";;" + b64(text));
+        } catch (Exception e) {
+            Bukkit.getLogger().warning("[ChatSync] EVENT publish failed: " + e.getMessage());
+        }
+    }
+
     public void publishMessage(UUID playerId, String serverName, String playerName, String message) {
         publishMessage(playerId, serverName, playerName, message, "", "");
     }
@@ -92,7 +173,7 @@ public class ChatSyncManager {
                     + ";;" + b64(message)
                     + ";;" + b64(nullSafe(plainPrefix))
                     + ";;" + b64(nullSafe(rawMessage));
-            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+            send(payload);
             Bukkit.getLogger().info("[ChatSync] Published message: " + playerName + " -> " + rawMessage.substring(0, Math.min(50, rawMessage.length())));
         } catch (IOException e) {
             Bukkit.getLogger().warning("[ChatSync] Publish failed: " + e.getMessage());
@@ -114,7 +195,7 @@ public class ChatSyncManager {
                     + ";;" + untilEpochMillis
                     + ";;" + b64(nullSafe(reason))
                     + ";;" + b64(nullSafe(by));
-            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+            send(payload);
         } catch (Exception e) {
             Bukkit.getLogger().warning("[ChatSync] MUTE broadcast failed: " + e.getMessage());
         }
@@ -130,7 +211,7 @@ public class ChatSyncManager {
                     + ";;" + b64(nullSafe(value))
                     + ";;" + b64(nullSafe(actorName));
 
-            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+            send(payload);
         } catch (Exception e) {
             Bukkit.getLogger().warning("[ChatSync] CHAT_CONTROL broadcast failed: " + e.getMessage());
         }
@@ -140,17 +221,27 @@ public class ChatSyncManager {
      * Publish a channel-specific message to RabbitMQ for cross-server delivery
      */
     public void publishChannelMessage(UUID senderId, String server, String senderName, String channelId, String jsonComponent) {
+        publishChannelMessage(senderId, server, senderName, channelId, jsonComponent, true);
+    }
+
+    /**
+     * @param open whether everybody may read the channel. OreoBot does not post the others in Discord
+     *             unless its owner names the channel. The mark is part of the server id, which every
+     *             released version only compares with its own.
+     */
+    public void publishChannelMessage(UUID senderId, String server, String senderName, String channelId,
+                                      String jsonComponent, boolean open) {
         if (!enabled) return;
 
         try {
             String payload = EX_CHANNEL_MSG
-                    + ";;" + SERVER_ID
+                    + ";;" + SERVER_ID + (open ? "" : LIMITED)
                     + ";;" + senderId
                     + ";;" + b64(nullSafe(server))
                     + ";;" + b64(nullSafe(senderName))
                     + ";;" + b64(nullSafe(channelId))
                     + ";;" + b64(nullSafe(jsonComponent));
-            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+            send(payload);
 
             Bukkit.getLogger().info("[ChatSync] Published channel message: " + senderName + " in channel " + channelId);
         } catch (Exception e) {
@@ -167,7 +258,7 @@ public class ChatSyncManager {
                     + ";;" + b64(nullSafe(server))
                     + ";;" + b64(nullSafe(channel))
                     + ";;" + b64(nullSafe(message));
-            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+            send(payload);
         } catch (Exception e) {
             Bukkit.getLogger().warning("[ChatSync] Channel system publish failed: " + e.getMessage());
         }
@@ -189,14 +280,44 @@ public class ChatSyncManager {
 
         try {
             String payload = "CTRL;;UNMUTE;;" + SERVER_ID + ";;" + playerId;
-            rabbitChannel.basicPublish(EXCHANGE_NAME, "", null, payload.getBytes(StandardCharsets.UTF_8));
+            send(payload);
         } catch (Exception e) {
             Bukkit.getLogger().warning("[ChatSync] UNMUTE broadcast failed: " + e.getMessage());
         }
     }
 
+    /** A message of another server or of the bot, from either transport. */
+    private void receive(String msg) {
+        if (msg.startsWith("CTRL;;ASK;;")) {
+            answer(msg);
+            return;
+        }
+        Bukkit.getLogger().info("[ChatSync] Received message: " + msg.substring(0, Math.min(100, msg.length())));
+
+        if (msg.startsWith("CTRL;;")) {
+            handleControlMessage(msg);
+            return;
+        }
+
+        if (msg.startsWith(EX_CHANNEL_SYS + ";;")) {
+            handleChannelSystem(msg);
+            return;
+        }
+
+        if (msg.startsWith(EX_CHANNEL_MSG + ";;")) {
+            handleChannelMessage(msg);
+            return;
+        }
+
+        handleLegacyChat(msg);
+    }
+
     public void subscribeMessages() {
         if (!enabled) return;
+        if (socket != null) {
+            socket.start();
+            return;
+        }
 
         try {
             String q = rabbitChannel.queueDeclare().getQueue();
@@ -207,24 +328,7 @@ public class ChatSyncManager {
             DeliverCallback cb = (tag, delivery) -> {
                 String msg = new String(delivery.getBody(), StandardCharsets.UTF_8);
 
-                Bukkit.getLogger().info("[ChatSync] Received message: " + msg.substring(0, Math.min(100, msg.length())));
-
-                if (msg.startsWith("CTRL;;")) {
-                    handleControlMessage(msg);
-                    return;
-                }
-
-                if (msg.startsWith(EX_CHANNEL_SYS + ";;")) {
-                    handleChannelSystem(msg);
-                    return;
-                }
-
-                if (msg.startsWith(EX_CHANNEL_MSG + ";;")) {
-                    handleChannelMessage(msg);
-                    return;
-                }
-
-                handleLegacyChat(msg);
+                receive(msg);
             };
 
             rabbitChannel.basicConsume(q, true, cb, tag -> {});
@@ -400,7 +504,7 @@ public class ChatSyncManager {
 
         String originServerId = parts[1];
 
-        if (SERVER_ID.toString().equals(originServerId)) {
+        if (originServerId.startsWith(SERVER_ID.toString())) {
             return;
         }
 
@@ -429,6 +533,7 @@ public class ChatSyncManager {
             }
 
             if (!channelManager.isEnabled()) {
+                if (originServerId.equals(DISCORD)) Bukkit.getServer().sendMessage(readable(messageJson));
                 return;
             }
 
@@ -443,34 +548,36 @@ public class ChatSyncManager {
 
             if (channel.getScope() == ChatChannel.ChannelScope.SERVER) {
                 String localServer = OEssentials.get().getServerConfig().serverName();
-                if (!serverName.equalsIgnoreCase(localServer)) {
+                if (!serverName.equalsIgnoreCase(localServer) && !originServerId.equals(DISCORD)) {
                     return;
                 }
             }
 
-            Component component;
-            try {
-                component = stripInteractiveEvents(GsonComponentSerializer.gson().deserialize(messageJson));
-            } catch (Exception ex) {
-                component = Component.text(messageJson);
-            }
-
-            for (var player : Bukkit.getOnlinePlayers()) {
-                ChatChannel playerChannel = channelManager.getPlayerChannel(player);
-
-                if (playerChannel == null || !playerChannel.getId().equalsIgnoreCase(channel.getId())) {
-                    continue;
-                }
-
-                if (!channel.canView(player)) {
-                    continue;
-                }
-
-                player.sendMessage(component);
-            }
-
-            Bukkit.getConsoleSender().sendMessage(component);
+            showInChannel(channel, readable(messageJson));
         });
+    }
+
+    private static Component readable(String messageJson) {
+        try {
+            return stripInteractiveEvents(GsonComponentSerializer.gson().deserialize(messageJson));
+        } catch (Exception notJson) {
+            return Component.text(messageJson);
+        }
+    }
+
+    private void showInChannel(ChatChannel channel, Component message) {
+        for (var player : Bukkit.getOnlinePlayers()) {
+            ChatChannel playerChannel = channelManager.getPlayerChannel(player);
+            if (playerChannel == null || !playerChannel.getId().equalsIgnoreCase(channel.getId())) continue;
+            if (channel.canView(player)) player.sendMessage(message);
+        }
+        Bukkit.getConsoleSender().sendMessage(message);
+    }
+
+    /** The id of the channel the player talks in, or {@code null} without channels. */
+    public String channelOf(org.bukkit.entity.Player player) {
+        var channel = channelManager == null || !channelManager.isEnabled() ? null : channelManager.getPlayerChannel(player);
+        return channel == null ? null : channel.getId();
     }
 
 
@@ -507,6 +614,12 @@ public class ChatSyncManager {
 
         OreScheduler.run(OEssentials.get(), () -> {
             if (channelManager != null && channelManager.isEnabled()) {
+                // Without a channel in its configuration, OreoBot talks in the default one.
+                var channel = originServerId.equals(DISCORD) ? channelManager.getDefaultChannel() : null;
+                if (channel != null && channel.isEnabled()) {
+                    showInChannel(channel, readable(decodedMessage));
+                    return;
+                }
                 Bukkit.getLogger().info("[ChatSync] Channels enabled, ignoring legacy chat message");
                 return;
             }
@@ -527,6 +640,7 @@ public class ChatSyncManager {
     }
 
     private void safeClose() {
+        if (socket != null) socket.close();
         try {
             if (rabbitChannel != null && rabbitChannel.isOpen()) rabbitChannel.close();
         } catch (Exception ignored) {

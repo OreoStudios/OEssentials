@@ -43,4 +43,15 @@ public interface IPlayerVaultsAPI {
      * @param vaultId the vault ID
      */
     int resolveSlots(@NotNull Player player, int vaultId);
+
+    /**
+     * Returns what is stored in each vault of a player, who may be offline. Vaults that were never
+     * used are left out. Reads the storage: call it off the server thread.
+     *
+     * @param playerId the owner
+     * @return vault ID (1-based) to its contents, in order
+     */
+    default @NotNull java.util.Map<Integer, org.bukkit.inventory.ItemStack[]> contents(@NotNull java.util.UUID playerId) {
+        return java.util.Map.of();
+    }
 }

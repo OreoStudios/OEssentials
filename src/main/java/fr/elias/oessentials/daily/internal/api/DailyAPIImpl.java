@@ -14,5 +14,6 @@ public class DailyAPIImpl implements IDailyAPI {
     @Override public boolean isEnabled() { return svc.isEnabled(); }
     @Override public boolean canClaimToday(@NotNull Player p) { return svc.canClaimToday(p); }
     @Override public int getStreak(@NotNull UUID id) { return svc.getStreak(id); }
+    @Override public @NotNull java.util.List<DailyDay> calendar(@NotNull UUID id) { return svc.calendar(id); }
     @Override public boolean claim(@NotNull Player p) { return svc.claim(p); }
 }

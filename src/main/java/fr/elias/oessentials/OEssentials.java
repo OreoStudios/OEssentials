@@ -478,6 +478,15 @@ public final class OEssentials extends JavaPlugin {
 
     public ModBridge getModBridge() { return moduleRegistry.read(fr.elias.oessentials.modgui.lifecycle.ModGuiServices.class, fr.elias.oessentials.modgui.lifecycle.ModGuiServices::getModBridge); }
 
+    /** Seconds until the player can use /rtp again; -1 while that module is off. */
+    public long rtpSecondsLeft(org.bukkit.entity.Player player) {
+        var config = getRtpConfig();
+        var used = getRtpCooldownCache();
+        if (config == null || used == null) return -1;
+        Long last = used.get(player.getUniqueId());
+        return last == null ? 0 : Math.max(0, config.cooldownFor(player) - (System.currentTimeMillis() - last) / 1000);
+    }
+
     public java.util.Map<java.util.UUID, Long> getRtpCooldownCache() { return moduleRegistry.read(RtpServices.class, RtpServices::getRtpCooldownCache); }
 
     public fr.elias.oessentials.playtime.internal.PlaytimeTracker getPlaytimeTracker() { return moduleRegistry.read(PlaytimeServices.class, PlaytimeServices::getPlaytimeTracker); }

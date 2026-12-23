@@ -11,6 +11,13 @@ import java.util.UUID;
  */
 public interface IDailyAPI {
 
+    /** One day of the reward calendar. {@code next} is the day the next claim gives. */
+    record DailyDay(int day, @NotNull String name, boolean claimed, boolean next) {}
+
+    /** The reward calendar as the player sees it; empty while daily rewards are off. */
+    default @NotNull java.util.List<DailyDay> calendar(@NotNull UUID playerId) { return java.util.List.of(); }
+
+
     /** Returns {@code true} if the daily rewards module is enabled. */
     boolean isEnabled();
 

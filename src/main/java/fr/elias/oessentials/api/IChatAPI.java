@@ -20,6 +20,9 @@ import java.util.UUID;
  */
 public interface IChatAPI {
 
+    /** The id of the chat channel an online player talks in, or {@code null} without channels. */
+    default @org.jetbrains.annotations.Nullable String channelOf(@NotNull org.bukkit.entity.Player player) { return null; }
+
     /**
      * Broadcasts a plain-text (or MiniMessage) system message to all servers.
      *

@@ -15,6 +15,11 @@ public class ChatAPIImpl implements IChatAPI {
     }
 
     @Override
+    public String channelOf(@NotNull org.bukkit.entity.Player player) {
+        return manager.channelOf(player);
+    }
+
+    @Override
     public void broadcastSystemMessage(@NotNull String message) {
         manager.broadcastSystemMessage(message);
     }

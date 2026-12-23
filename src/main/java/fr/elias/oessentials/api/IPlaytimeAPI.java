@@ -14,6 +14,17 @@ import java.util.UUID;
 public interface IPlaytimeAPI {
 
     /**
+     * How far a player is with one reward.
+     *
+     * @param done    seconds played towards it, at most {@code needed}
+     * @param claimed how often it was claimed
+     */
+    record RewardProgress(@NotNull String name, long done, long needed, boolean ready, boolean repeating, int claimed) {}
+
+    /** The rewards the online player may get, in the order of the configuration. */
+    default @NotNull List<RewardProgress> progress(@NotNull Player player) { return List.of(); }
+
+    /**
      * Returns the total tracked playtime for a player in seconds.
      *
      * @param playerId the player's UUID
