@@ -24,6 +24,12 @@ public interface ChatServices {
         return s == null ? null : new fr.elias.oessentials.chat.internal.api.ChatAPIImpl(s);
     }
 
+    /** The account links that OreoBot keeps, or {@code null} while its WebSocket is not set up. */
+    default fr.elias.oessentials.discord.api.AccountLinks getAccountLinks() {
+        var sync = getChatSyncManager();
+        return sync == null ? null : sync.accountLinks();
+    }
+
     /**
      * Sends a chat control (CLEAR_CHAT, GLOBAL_MUTE, SLOWMODE) to the other servers.
      * Does nothing while chat sync is not set up.

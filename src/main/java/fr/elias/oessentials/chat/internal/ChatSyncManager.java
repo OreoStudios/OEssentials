@@ -121,6 +121,9 @@ public class ChatSyncManager {
 
     public boolean isEnabled() { return enabled; }
 
+    /** The account links that OreoBot keeps, or {@code null} without its WebSocket. */
+    public fr.elias.oessentials.discord.api.AccountLinks accountLinks() { return socket; }
+
     private void send(String payload) throws IOException {
         if (socket != null) socket.send(payload);
         else synchronized (this) { // a RabbitMQ channel must not publish from two threads at once

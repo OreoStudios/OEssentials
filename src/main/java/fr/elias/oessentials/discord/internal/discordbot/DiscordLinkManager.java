@@ -59,6 +59,8 @@ public class DiscordLinkManager {
                 : confirmLinkFile(player, code);
     }
 
+    public boolean usesMongo() { return "mongodb".equals(backend); }
+
     public boolean isLinked(UUID uuid) {
         return "mongodb".equals(backend) ? isLinkedMongo(uuid) : isLinkedFile(uuid);
     }

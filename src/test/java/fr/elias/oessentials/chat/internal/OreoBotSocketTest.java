@@ -65,6 +65,40 @@ class OreoBotSocketTest {
         }
     }
 
+    @Test void linksAccounts() throws Exception {
+        var player = java.util.UUID.fromString("11111111-2222-3333-4444-555555555555");
+        var received = new LinkedBlockingQueue<String>();
+        try (var server = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+             var client = socket("ws://127.0.0.1:" + server.getLocalPort(), TOKEN, received)) {
+            server.setSoTimeout(10_000);
+            assertTrue(client.linkedTo(player).isCompletedExceptionally(), "not connected yet");
+            client.start();
+            try (var bot = new Bot(server.accept())) {
+                bot.write("ready");
+                assertEquals("ready", received.poll(5, TimeUnit.SECONDS));
+                var status = client.linkedTo(player);
+                assertEquals("CTRL;;LINK;;1;;" + player, bot.read());
+                var link = client.confirm(player, "Steve", "ABC234");
+                assertEquals("CTRL;;LINK;;2;;" + player + ";;ABC234;;U3RldmU=", bot.read());
+                bot.write("LINKED;;9;;5"); // nobody asked
+                bot.write("LINKED;;2;;200000000000000001");
+                assertEquals("200000000000000001", link.get(5, TimeUnit.SECONDS));
+                bot.write("LINKED;;1;;");
+                assertNull(status.get(5, TimeUnit.SECONDS));
+                assertNull(client.confirm(player, "Steve", "a;;b").get(5, TimeUnit.SECONDS), "never sent");
+                var refused = client.confirm(player, "Steve", "ABC235");
+                assertTrue(bot.read().startsWith("CTRL;;LINK;;3;;"));
+                bot.write("LINKED;;3;;error");
+                assertThrows(java.util.concurrent.ExecutionException.class, () -> refused.get(5, TimeUnit.SECONDS));
+                var cut = client.linkedTo(player);
+                bot.read();
+                bot.close();
+                assertThrows(java.util.concurrent.ExecutionException.class, () -> cut.get(5, TimeUnit.SECONDS));
+            }
+            assertNull(received.poll());
+        }
+    }
+
     private static OreoBotSocket socket(String url, String token, LinkedBlockingQueue<String> received) {
         return new OreoBotSocket(url, token, received::add, Logger.getAnonymousLogger());
     }

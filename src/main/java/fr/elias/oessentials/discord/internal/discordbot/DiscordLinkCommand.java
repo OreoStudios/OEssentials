@@ -1,16 +1,29 @@
 package fr.elias.oessentials.discord.internal.discordbot;
 
+import fr.elias.oessentials.discord.api.AccountLinks;
+import fr.elias.oessentials.shared.Throwables;
 import org.bukkit.command.*;
 import org.bukkit.entity.Player;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.logging.Logger;
 
 public class DiscordLinkCommand implements CommandExecutor, TabCompleter {
 
     private final DiscordLinkManager linkManager;
 
-    public DiscordLinkCommand(DiscordLinkManager linkManager) {
+    private final Supplier<AccountLinks> botLinks;
+    private final Logger log;
+
+    /** @param botLinks the links kept by OreoBot, or {@code null} when this server keeps them itself */
+    public DiscordLinkCommand(DiscordLinkManager linkManager, Supplier<AccountLinks> botLinks, Logger log) {
         this.linkManager = linkManager;
+        this.botLinks = botLinks;
+        this.log = log;
     }
 
     @Override
@@ -34,21 +47,52 @@ public class DiscordLinkCommand implements CommandExecutor, TabCompleter {
                     player.sendMessage("§7Get your code by running §e/mc link §7in Discord.");
                     return true;
                 }
+                AccountLinks bot = botLinks.get();
+                if (bot != null) {
+                    String code = args[1].trim().toUpperCase(Locale.ROOT);
+                    tell(player, bot.confirm(player.getUniqueId(), player.getName(), code), id -> {
+                        if (id == null) {
+                            player.sendMessage("§cInvalid or expired code. Use /mc link in Discord to get a new one.");
+                            return;
+                        }
+                        log.info("[Discord] " + player.getName() + " confirmed link (OreoBot) for Discord ID " + id);
+                        player.sendMessage("§a✅ Linked! Your Discord nickname will update shortly.");
+                    });
+                    return true;
+                }
                 String result = linkManager.confirmLink(player, args[1]);
                 player.sendMessage(result);
             }
             case "status" -> {
-                if (linkManager.isLinked(player.getUniqueId())) {
-                    String discordId = linkManager.getLinkedDiscordId(player.getUniqueId());
-                    player.sendMessage("§a✔ Your account is linked. Discord ID: §e" + discordId);
-                } else {
-                    player.sendMessage("§7Your account is §cnot linked§7 to Discord.");
-                    player.sendMessage("§7Use §e/mc link §7in Discord to get a code, then run §e/discord link <code>§7.");
-                }
+                AccountLinks bot = botLinks.get();
+                if (bot != null) tell(player, bot.linkedTo(player.getUniqueId()), id -> showStatus(player, id));
+                else showStatus(player, linkManager.isLinked(player.getUniqueId())
+                        ? String.valueOf(linkManager.getLinkedDiscordId(player.getUniqueId())) : null);
             }
             default -> player.sendMessage("§cUnknown subcommand. Use: link, status");
         }
         return true;
+    }
+
+    private void showStatus(Player player, String discordId) {
+        if (discordId != null) {
+            player.sendMessage("§a✔ Your account is linked. Discord ID: §e" + discordId);
+        } else {
+            player.sendMessage("§7Your account is §cnot linked§7 to Discord.");
+            player.sendMessage("§7Use §e/mc link §7in Discord to get a code, then run §e/discord link <code>§7.");
+        }
+    }
+
+    /** The answer comes later, on another thread; messages may be sent from any. */
+    private void tell(Player player, CompletableFuture<String> answer, Consumer<String> show) {
+        answer.whenComplete((id, problem) -> {
+            if (problem == null) {
+                show.accept(id);
+                return;
+            }
+            log.warning("[Discord] OreoBot did not answer about the link of " + player.getName() + ": " + Throwables.describe(problem));
+            player.sendMessage("§cThe Discord bot cannot be reached right now. Please try again in a moment.");
+        });
     }
 
     @Override
