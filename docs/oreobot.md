@@ -4,6 +4,7 @@ OreoBot shows OEssentials in Discord:
 
 - chat in both directions, joins, quits, deaths, advancements, server start and stop
 - `/mc players`: who is online on every server (vanished players are left out)
+- account links: `/mc link` in Discord gives a code for `/discord link <code>` in the game
 - `/mc profile`: a menu with one page per module, for the linked player
 
 ## Connecting
@@ -20,6 +21,15 @@ The token is any text of at least 16 characters, the same on both sides. Use `ws
 reverse proxy when the bot is not on your own network. With the WebSocket the bot also passes chat
 on between your servers. Set `minecraft.oessentials: true` in the bot. If neither connection
 answers, the bot asks over RCON.
+
+## Account links
+
+Over the WebSocket the bot keeps the links, and the servers ask it. Nothing else is needed. This
+needs OEssentials 7.1.11 and a bot with the same feature.
+
+Over RabbitMQ the bot and the servers must share them: `discord.link_backend: mongodb` in
+`config.yml` and `minecraft.link_backend: mongodb` in the bot, with the same database. A server set to
+`mongodb` also uses it when it is connected over the WebSocket.
 
 Everybody who can use the RabbitMQ server can ask it for profiles, so keep it private.
 
@@ -56,5 +66,7 @@ Messages use the format of the `chat_sync` exchange. For the bot there are also:
 | `CTRL;;EVENT;;<server id>;;<uuid>;;<kind>;;<server>;;<name>;;<text>` | something happened in the game (last three in base64) |
 | `CTRL;;ASK;;<id>;;<queue>;;<question>` | a question over RabbitMQ; `ANSWER;;<id>;;WAIT` and `ANSWER;;<id>;;<json>` go to that queue |
 | `ASK;;<id>;;<question>`, `ANSWER;;<id>;;<json>`, `PING`, `PONG` | the same over the WebSocket |
+| `CTRL;;LINK;;<id>;;<uuid>[;;<code>;;<name>]` | asks for the link of a player, or links the player with a code (name in base64); WebSocket only |
+| `LINKED;;<id>;;<discord id>` | the answer; empty without a link or with a wrong code, `error` when the bot could not do it |
 
 Questions are `players` and `profile <uuid> <self|staff> [page]`. Older versions ignore them.
