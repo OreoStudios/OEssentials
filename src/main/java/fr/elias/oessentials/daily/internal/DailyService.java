@@ -55,6 +55,16 @@ public final class DailyService {
     }
 
 
+    public java.util.List<fr.elias.oessentials.api.IDailyAPI.DailyDay> calendar(UUID u) {
+        if (!featureEnabled) return java.util.List.of();
+        int next = nextDayIndex(getStreak(u));
+        boolean finished = !cfg.resetWhenStreakCompleted && getStreak(u) >= rewards.maxDay();
+        return rewards.all().stream().sorted(java.util.Comparator.comparingInt(d -> d.day))
+                .map(d -> new fr.elias.oessentials.api.IDailyAPI.DailyDay(d.day, d.name == null ? "" : d.name,
+                        finished || d.day < next, d.day == next)).toList();
+    }
+
+
     public int nextDayIndex(int currentStreak) {
         int max = Math.max(1, rewards.maxDay());
         if (cfg.resetWhenStreakCompleted) {

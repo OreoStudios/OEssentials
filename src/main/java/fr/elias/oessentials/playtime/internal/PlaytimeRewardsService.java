@@ -254,6 +254,20 @@ public final class PlaytimeRewardsService {
                 .collect(Collectors.toList());
     }
 
+    public List<fr.elias.oessentials.api.IPlaytimeAPI.RewardProgress> progress(Player p) {
+        long secs = getPlaytimeSeconds(p);
+        Set<String> once = store.getClaimedOnce(p.getUniqueId());
+        Map<String, Integer> counts = store.getPaidCounts(p.getUniqueId());
+        return rewards.values().stream().filter(r -> (r.isOneTime() || r.isRepeating()) && hasPermission(p, r)).map(r -> {
+            boolean ready = stateOf(p, r) == State.READY;
+            long needed = r.isOneTime() ? r.payFor : r.payEvery;
+            long done = r.isOneTime() || ready ? Math.min(secs, needed) : secs % needed;
+            int claimed = r.isOneTime() ? (once.contains(r.id) ? 1 : 0) : counts.getOrDefault(r.id, 0);
+            String name = r.displayName == null || r.displayName.isBlank() ? r.id : r.displayName;
+            return new fr.elias.oessentials.api.IPlaytimeAPI.RewardProgress(name, done, needed, ready, r.isRepeating(), claimed);
+        }).toList();
+    }
+
     private void baselineRepeatingIfFirstSeen(Player p) {
         if (!baselineOnFirstSeen) return;
         UUID id = p.getUniqueId();

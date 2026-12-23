@@ -157,7 +157,8 @@ public class ChatChannelHandler {
                         safeServerName(),
                         sender.getName(),
                         channel.getId(),
-                        json
+                        json,
+                        channel.isOpen()
                 );
             } catch (Exception e) {
                 Bukkit.getLogger().severe("[ChatChannelHandler] Cross-server sync failed: " + e.getMessage());

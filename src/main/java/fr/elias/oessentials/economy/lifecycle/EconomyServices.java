@@ -39,8 +39,10 @@ public interface EconomyServices {
         return cache == null ? null : cache.getId(name);
     }
 
-    /** Balance in the economy database (0 when the economy has no database). */
+    /** The balance the game shows (0 without an economy). With JSON storage it is not in the database. */
     default double storedBalance(java.util.UUID playerId) {
+        var economy = getEconomyApi();
+        if (economy != null) return economy.getBalance(playerId);
         var db = getDatabase();
         return db == null ? 0.0 : db.getBalance(playerId);
     }

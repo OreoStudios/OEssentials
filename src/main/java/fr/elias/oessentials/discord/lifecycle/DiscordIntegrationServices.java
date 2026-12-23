@@ -11,4 +11,7 @@ public interface DiscordIntegrationServices {
     default fr.elias.oessentials.discord.api.ModerationNotifier getModerationNotifier() {
         return getDiscordMod();
     }
+
+    /** Answers what OreoBot asks over its WebSocket. */
+    fr.elias.oessentials.discord.api.BotQuestions getBotQuestions();
 }

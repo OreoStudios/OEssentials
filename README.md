@@ -46,6 +46,7 @@ OEssentials is a modern Essentials replacement for single and multi-server Paper
 - AFK detection with optional AFK pool teleport
 - Vanish, freeze, temp-fly, maintenance mode
 - Web panel integration (REST API + RabbitMQ sync)
+- [OreoBot](docs/oreobot.md): chat, events, players and live player profiles in Discord, over RabbitMQ or a WebSocket
 - Integrations: RabbitMQ, Redis, MongoDB, Vault, PlaceholderAPI
 - Async operations and Redis caching for performance
 - SmartInvs-based GUIs for modern UX

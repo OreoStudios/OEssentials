@@ -21,5 +21,6 @@ public class PlaytimeAPIImpl implements IPlaytimeAPI {
     @Override public long getSeconds(@NotNull UUID playerId) { return tracker.getSeconds(playerId); }
     @Override public boolean isRewardsEnabled() { return rewards.isEnabled(); }
     @Override public @NotNull List<String> rewardsReady(@NotNull Player player) { return rewards.rewardsReady(player); }
+    @Override public @NotNull List<RewardProgress> progress(@NotNull Player player) { return rewards.progress(player); }
     @Override public boolean claim(@NotNull Player player, @NotNull String rewardId) { return rewards.claim(player, rewardId, true); }
 }

@@ -124,6 +124,20 @@ public final class PlayerVaultsService {
         p.playSound(p.getLocation(), cfg.openSound(), 1f, 1f);
     }
 
+    /** Every vault of a player that was used, by its number. */
+    public java.util.Map<Integer, org.bukkit.inventory.ItemStack[]> contents(UUID owner) {
+        var current = storage;
+        var found = new java.util.LinkedHashMap<Integer, org.bukkit.inventory.ItemStack[]>();
+        if (!enabled() || current == null) return found;
+        for (int id = 1; id <= cfg.maxVaults(); id++) {
+            var snapshot = current.load(owner, id);
+            if (snapshot != null && snapshot.contents() != null && snapshot.contents().length > 0) {
+                found.put(id, snapshot.contents());
+            }
+        }
+        return found;
+    }
+
     /** First N vault IDs unlocked by rank unless explicit perm nodes grant access. */
     public boolean canAccess(Player p, int id) {
         if (hasUsePermission(p, id)) return true;

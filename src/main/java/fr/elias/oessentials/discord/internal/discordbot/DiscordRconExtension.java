@@ -1,5 +1,6 @@
 package fr.elias.oessentials.discord.internal.discordbot;
 
+import fr.elias.oessentials.discord.internal.profile.PlayerProfiles;
 import fr.elias.oessentials.storage.api.HomeLocation;
 import fr.elias.oessentials.storage.api.Homes;
 import fr.elias.oessentials.sync.api.InventoryService;
@@ -19,11 +20,14 @@ public class DiscordRconExtension implements CommandExecutor {
 
     private final Homes           homeService;
     private final java.util.function.ToDoubleFunction<UUID> economyDb;
+    private final PlayerProfiles profiles;
 
     public DiscordRconExtension(Homes homeService,
-                                java.util.function.ToDoubleFunction<UUID> economyDb) {
+                                java.util.function.ToDoubleFunction<UUID> economyDb,
+                                PlayerProfiles profiles) {
         this.homeService = homeService;
         this.economyDb   = economyDb;
+        this.profiles    = profiles;
     }
 
 
@@ -34,8 +38,13 @@ public class DiscordRconExtension implements CommandExecutor {
             return true;
         }
 
+        if (args.length == 1 && args[0].equalsIgnoreCase("players")) {
+            sender.sendMessage("OK: " + profiles.onlinePlayers());
+            return true;
+        }
+
         if (args.length < 2) {
-            sender.sendMessage("ERR: usage: oe-discord <balance|homes|online|inventory> <uuid>");
+            sender.sendMessage("ERR: usage: oe-discord <profile|balance|homes|online|inventory> <uuid>, or oe-discord players");
             return true;
         }
 
@@ -49,6 +58,7 @@ public class DiscordRconExtension implements CommandExecutor {
         }
 
         switch (sub) {
+            case "profile"   -> sender.sendMessage(handleProfile(uuid, args.length > 2 && args[2].equals("self"), args.length > 3 ? args[3] : ""));
             case "balance"   -> sender.sendMessage(handleBalance(uuid));
             case "homes"     -> sender.sendMessage(handleHomes(uuid));
             case "online"    -> sender.sendMessage(handleOnline(uuid));
@@ -56,6 +66,18 @@ public class DiscordRconExtension implements CommandExecutor {
             default          -> sender.sendMessage("ERR: unknown sub-command: " + sub);
         }
         return true;
+    }
+
+
+
+    /** "WAIT" until the profile is collected; OreoBot asks again. */
+    private String handleProfile(UUID uuid, boolean self, String section) {
+        try {
+            String profile = profiles.poll(uuid, self, section);
+            return profile == null ? "WAIT" : "OK: " + profile;
+        } catch (RuntimeException e) {
+            return "ERR: could not fetch profile: " + e.getMessage();
+        }
     }
 
 

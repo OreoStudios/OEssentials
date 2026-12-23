@@ -271,3 +271,18 @@ MongoDB_rabbitmq:
   enabled: false
   rabbitmq:
     uri: "amqp://guest:guest@localhost:5672"
+
+# ── OreoBot (Discord) ───────────────────────────────────────────────────────
+# Chat, joins, deaths and player profiles in Discord. The bot is reached through
+# the RabbitMQ server above, or without RabbitMQ through a WebSocket of the bot.
+# With the WebSocket, OreoBot also passes chat on between your servers.
+oreobot:
+  websocket:
+    enabled: false
+    # Address of the bot: chat_bridge.websocket_port in its config.json.
+    # Use wss:// behind a reverse proxy when the bot is not on your own network.
+    url: "ws://127.0.0.1:8090"
+    # The same text as chat_bridge.websocket_token in the bot, at least 16 characters.
+    token: ""
+  # Tell the bot about joins, quits, deaths, advancements, starts and stops.
+  events: true

@@ -17,6 +17,7 @@ public final class ChatModule extends ManagedModule implements ChatServices {
     private CustomConfig chatConfig;
     private FormatManager chatFormatManager;
     private ChatSyncManager chatSyncManager;
+    private boolean gameEvents;
     private org.bukkit.event.Listener activeChatListener;
     private org.bukkit.event.Listener activeJoinMessagesListener;
     private org.bukkit.event.Listener activeQuitMessagesListener;
@@ -26,7 +27,11 @@ public final class ChatModule extends ManagedModule implements ChatServices {
 
     @Override
     protected void start() {
-        cleanup("chatSyncManager", () -> { if (chatSyncManager != null) chatSyncManager.close(); });
+        cleanup("chatSyncManager", () -> {
+            if (chatSyncManager == null) return;
+            if (gameEvents) chatSyncManager.publishServerEvent("STOP");
+            chatSyncManager.close();
+        });
         cleanup("channelManager", () -> { if (channelManager != null) channelManager.savePlayerData(); });
         initChat();
         registerCommands();
@@ -69,13 +74,38 @@ public final class ChatModule extends ManagedModule implements ChatServices {
 
         boolean chatSyncEnabled = chatConfig.getCustomConfig().getBoolean("MongoDB_rabbitmq.enabled", false);
         String chatRabbitUri    = chatConfig.getCustomConfig().getString("MongoDB_rabbitmq.rabbitmq.uri", "");
+        boolean overWebSocket   = chatConfig.getCustomConfig().getBoolean("oreobot.websocket.enabled", false);
         try {
-            this.chatSyncManager = new ChatSyncManager(chatSyncEnabled, chatRabbitUri, services(MuteSystemServices.class).getMuteService(), channelManager);
-            if (chatSyncEnabled) this.chatSyncManager.subscribeMessages();
-            plugin.getLogger().info("[CHAT] ChatSync enabled=" + chatSyncEnabled);
+            this.chatSyncManager = overWebSocket
+                    ? ChatSyncManager.overWebSocket(chatConfig.getCustomConfig().getString("oreobot.websocket.url", ""),
+                            chatConfig.getCustomConfig().getString("oreobot.websocket.token", ""),
+                            services(MuteSystemServices.class).getMuteService(), channelManager, plugin.getLogger())
+                    : new ChatSyncManager(chatSyncEnabled, chatRabbitUri, services(MuteSystemServices.class).getMuteService(), channelManager);
+            if (overWebSocket && chatSyncEnabled) {
+                plugin.getLogger().warning("[CHAT] oreobot.websocket is enabled, so MongoDB_rabbitmq is not used for chat.");
+            }
+            if (overWebSocket || chatSyncEnabled) this.chatSyncManager.subscribeMessages();
+            plugin.getLogger().info("[CHAT] ChatSync enabled=" + chatSyncManager.isEnabled() + (overWebSocket ? " (OreoBot WebSocket)" : ""));
         } catch (Exception e) {
             plugin.getLogger().severe("[CHAT] ChatSync init failed: " + e.getMessage());
             this.chatSyncManager = new ChatSyncManager(false, "", services(MuteSystemServices.class).getMuteService(), null);
+        }
+
+        // Discord integration starts after chat, so it is looked up for each question.
+        chatSyncManager.setBotQuestions(question -> {
+            var answers = plugin.getModuleRegistry().read(
+                    fr.elias.oessentials.discord.lifecycle.DiscordIntegrationServices.class,
+                    fr.elias.oessentials.discord.lifecycle.DiscordIntegrationServices::getBotQuestions);
+            return answers == null ? null : answers.answer(question);
+        });
+
+        gameEvents = chatSyncManager.isEnabled() && chatConfig.getCustomConfig().getBoolean("oreobot.events", true);
+        if (gameEvents) {
+            plugin.getServer().getPluginManager().registerEvents(
+                    new fr.elias.oessentials.chat.internal.GameEventsListener(plugin, chatSyncManager), plugin);
+            // The first tick comes when the server has started.
+            fr.elias.oessentials.platform.scheduling.OreScheduler.runLater(plugin,
+                    () -> chatSyncManager.publishServerEvent("START"), 1L);
         }
 
         Listener chatListener;
