@@ -276,6 +276,8 @@ MongoDB_rabbitmq:
 # Chat, joins, deaths and player profiles in Discord. The bot is reached through
 # the RabbitMQ server above, or without RabbitMQ through a WebSocket of the bot.
 # With the WebSocket, OreoBot also passes chat on between your servers.
+# It also keeps the accounts linked with /discord link, unless discord.link_backend
+# in config.yml is mongodb.
 oreobot:
   websocket:
     enabled: false

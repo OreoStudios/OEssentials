@@ -48,7 +48,11 @@ public final class DiscordIntegrationModule extends ManagedModule implements Dis
             }
         }
 
-        var linkCmd = new fr.elias.oessentials.discord.internal.discordbot.DiscordLinkCommand(discordLinkManager);
+        var linkCmd = new fr.elias.oessentials.discord.internal.discordbot.DiscordLinkCommand(discordLinkManager,
+                // Chat may be reloaded, so its connection is looked up each time.
+                () -> discordLinkManager.usesMongo() ? null : plugin.getModuleRegistry().read(
+                        fr.elias.oessentials.chat.lifecycle.ChatServices.class,
+                        fr.elias.oessentials.chat.lifecycle.ChatServices::getAccountLinks), plugin.getLogger());
         services(ConfigurationServices.class).getCommands().registerLegacy("discord", linkCmd, linkCmd);
         var profiles = new fr.elias.oessentials.discord.internal.profile.PlayerProfiles(plugin,
                 new fr.elias.oessentials.discord.internal.profile.ProfileSections(plugin, services(StorageServices.class).getHomes(),

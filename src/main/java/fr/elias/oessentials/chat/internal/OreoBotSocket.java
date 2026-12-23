@@ -1,28 +1,38 @@
 package fr.elias.oessentials.chat.internal;
 
+import fr.elias.oessentials.discord.api.AccountLinks;
 import fr.elias.oessentials.discord.api.BotQuestions;
 import fr.elias.oessentials.shared.Throwables;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 /**
  * The connection to OreoBot that replaces RabbitMQ: the bot listens, every server connects to it and
  * the bot passes chat on to the other servers. The messages are those of the RabbitMQ exchange;
- * {@code ASK;;<id>;;<question>}, {@code ANSWER;;<id>;;<json>}, {@code PING} and {@code PONG} exist only here.
+ * {@code ASK;;<id>;;<question>}, {@code ANSWER;;<id>;;<json>}, {@code PING} and {@code PONG} exist only here,
+ * and so do the account links: {@code CTRL;;LINK;;<id>;;<uuid>[;;<code>;;<name>]} and {@code LINKED;;<id>;;<discord id>}.
+ * They start with CTRL because every released version of the bot ignores control messages it does not know.
  */
-final class OreoBotSocket implements AutoCloseable {
+final class OreoBotSocket implements AutoCloseable, AccountLinks {
     private static final int MAX_MESSAGE = 256 * 1024;
     private static final int MAX_WAITING = 500;
+    private static final int LINK_SECONDS = 10;
 
     private final URI address;
     private final String token;
@@ -48,6 +58,8 @@ final class OreoBotSocket implements AutoCloseable {
     private volatile long lastReceived;
     private volatile boolean closed;
     private volatile BotQuestions questions;
+    private final Map<String, CompletableFuture<String>> linkRequests = new ConcurrentHashMap<>();
+    private final AtomicLong linkRequest = new AtomicLong();
     /** The first message from before the first connection: normally that this server has started. */
     private volatile String first;
     private volatile boolean neverConnected = true;
@@ -122,6 +134,36 @@ final class OreoBotSocket implements AutoCloseable {
         else if (neverConnected && first == null) first = text;
     }
 
+    @Override public CompletableFuture<String> linkedTo(UUID player) { return askLink(player.toString()); }
+
+    @Override public CompletableFuture<String> confirm(UUID player, String name, String code) {
+        if (!code.matches("[A-Z0-9]{6}")) return CompletableFuture.completedFuture(null);
+        return askLink(player + ";;" + code + ";;" + Base64.getEncoder().encodeToString(name.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private CompletableFuture<String> askLink(String what) {
+        if (closed || !connected()) return CompletableFuture.failedFuture(new IllegalStateException("not connected to OreoBot"));
+        String id = Long.toString(linkRequest.incrementAndGet());
+        var answer = new CompletableFuture<String>();
+        linkRequests.put(id, answer);
+        answer.orTimeout(LINK_SECONDS, TimeUnit.SECONDS).whenComplete((done, problem) -> linkRequests.remove(id));
+        send("CTRL;;LINK;;" + id + ";;" + what);
+        return answer;
+    }
+
+    private void linkAnswered(String message) {
+        String[] parts = message.split(";;", 3);
+        var answer = parts.length < 3 ? null : linkRequests.get(parts[1]);
+        if (answer == null) return;
+        if (parts[2].isEmpty()) answer.complete(null);
+        else if (parts[2].matches("[0-9]{1,20}")) answer.complete(parts[2]);
+        else answer.completeExceptionally(new IllegalStateException("OreoBot could not read or store the link"));
+    }
+
+    private void failLinks(String why) {
+        linkRequests.values().forEach(answer -> answer.completeExceptionally(new IllegalStateException(why)));
+    }
+
     /** A WebSocket takes one message at a time. */
     private void enqueue(WebSocket target, java.util.function.Supplier<CompletableFuture<WebSocket>> message) {
         if (socket != target || waiting >= MAX_WAITING) return;
@@ -137,11 +179,16 @@ final class OreoBotSocket implements AutoCloseable {
         which.abort();
         if (socket != which) return;
         socket = null;
+        failLinks("connection to OreoBot lost");
         if (!closed) log.warning("[OreoBot] Connection lost: " + why);
     }
 
     private void received(String message) {
         if (message.equals("PONG")) return;
+        if (message.startsWith("LINKED;;")) {
+            linkAnswered(message);
+            return;
+        }
         if (!message.startsWith("ASK;;")) {
             onMessage.accept(message);
             return;
@@ -216,6 +263,7 @@ final class OreoBotSocket implements AutoCloseable {
         timer.shutdownNow();
         if (current != null) current.abort();
         socket = null;
+        failLinks("OEssentials is stopping");
         http.shutdownNow();
     }
 }
