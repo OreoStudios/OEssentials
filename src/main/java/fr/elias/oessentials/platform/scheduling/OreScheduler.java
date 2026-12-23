@@ -178,6 +178,20 @@ public final class OreScheduler {
     /** Returns true when running on Folia/Luminol (threaded region scheduler). */
     public static boolean isFolia() { return FOLIA; }
 
+    /**
+     * Whether this thread may touch {@code entity}. On Folia most entity methods throw when they
+     * are called from another region's thread; on Paper there is only one main thread, so this
+     * is always true.
+     */
+    public static boolean owns(Entity entity) {
+        return !FOLIA || org.bukkit.Bukkit.isOwnedByCurrentRegion(entity);
+    }
+
+    /** Whether this thread may touch the blocks and entities at {@code location}. Always true on Paper. */
+    public static boolean owns(org.bukkit.Location location) {
+        return !FOLIA || org.bukkit.Bukkit.isOwnedByCurrentRegion(location);
+    }
+
     // -------------------------------------------------------------------------
     // Cancellation
     // -------------------------------------------------------------------------

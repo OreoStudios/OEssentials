@@ -63,8 +63,28 @@ public class ShardJoinListener implements Listener {
             }
 
             Location loc = new Location(world, snapshot.x, snapshot.y, snapshot.z, snapshot.yaw, snapshot.pitch);
+            if (OreScheduler.isFolia()) {
+                // Folia moves the player to the target region first; the rest is restored over there.
+                player.teleportAsync(loc).whenComplete((ok, error) -> {
+                    if (error != null || !ok) {
+                        plugin.getLogger().warning("Could not move " + player.getName()
+                                + " to their shard transfer position" + (error != null ? ": " + error : "."));
+                    }
+                    OreScheduler.runForEntity(plugin, player, () -> applySnapshot(player, snapshot));
+                });
+                return;
+            }
             player.teleport(loc);
+        } catch (Exception e) {
+            failRestore(player, e);
+            return;
+        }
+        applySnapshot(player, snapshot);
+    }
 
+    /** Restores everything but the position. */
+    private void applySnapshot(Player player, PlayerSnapshot snapshot) {
+        try {
             // 2. Restore velocity (maintains momentum)
             player.setVelocity(new org.bukkit.util.Vector(snapshot.velX, snapshot.velY, snapshot.velZ));
 
@@ -141,14 +161,18 @@ public class ShardJoinListener implements Listener {
             // player.sendMessage("§aSeamlessly transferred to new area!");
 
         } catch (Exception e) {
-            plugin.getLogger().severe("Failed to restore player state for " + player.getName());
-            e.printStackTrace();
-
-            // Release lock even on failure
-            handoffManager.releaseLock(player.getUniqueId());
-
-            // Fallback: kick player with explanation
-            player.kickPlayer("§cShard transfer failed. Please rejoin.");
+            failRestore(player, e);
         }
+    }
+
+    private void failRestore(Player player, Exception e) {
+        plugin.getLogger().severe("Failed to restore player state for " + player.getName());
+        e.printStackTrace();
+
+        // Release lock even on failure
+        handoffManager.releaseLock(player.getUniqueId());
+
+        // Fallback: kick player with explanation
+        player.kickPlayer("§cShard transfer failed. Please rejoin.");
     }
 }

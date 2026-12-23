@@ -93,38 +93,46 @@ public final class WorldTeleportCommand implements TabExecutor {
             return true;
         }
 
-        Location loc = safeSpawn(dest);
-
         final Player finalTarget = target;
-        final World finalDest = dest;
-        final Location finalLoc = loc;
+        if (OreScheduler.isFolia()) {
+            // Only the destination region may read its blocks, so load the chunk, look for the safe
+            // height over there, then go back to the player's region to teleport.
+            final Location spawn = dest.getSpawnLocation();
+            dest.getChunkAtAsync(spawn).whenComplete((chunk, error) ->
+                    OreScheduler.runAtLocation(OEssentials.get(), spawn, () ->
+                            teleport(sender, finalTarget, dest, safeSpawn(dest), silent)));
+        } else {
+            teleport(sender, finalTarget, dest, safeSpawn(dest), silent);
+        }
+
+        return true;
+    }
+
+    private static void teleport(CommandSender sender, Player target, World dest, Location loc, boolean silent) {
         OreScheduler.runForEntity(OEssentials.get(), target, () -> {
             if (OreScheduler.isFolia()) {
-                finalTarget.teleportAsync(finalLoc);
+                target.teleportAsync(loc);
             } else {
-                finalTarget.teleport(finalLoc);
+                target.teleport(loc);
             }
 
             if (!silent) {
-                if (sender != finalTarget) {
-                    Lang.send(finalTarget, "admin.world.target-notified",
+                if (sender != target) {
+                    Lang.send(target, "admin.world.target-notified",
                             "<green>You were teleported to <white>%world%</white> by <white>%staff%</white></green>",
-                            Map.of("world", finalDest.getName(), "staff", sender.getName()));
+                            Map.of("world", dest.getName(), "staff", sender.getName()));
                 } else {
-                    Lang.send(finalTarget, "admin.world.teleported-self",
+                    Lang.send(target, "admin.world.teleported-self",
                             "<green>Teleported to <white>%world%</white></green>",
-                            Map.of("world", finalDest.getName()));
+                            Map.of("world", dest.getName()));
                 }
             }
 
             Lang.send(sender, "admin.world.teleported-other",
                     "<green>Teleported <white>%player%</white> to <white>%world%</white></green>",
-                    Map.of("player", finalTarget.getName(), "world", finalDest.getName()));
+                    Map.of("player", target.getName(), "world", dest.getName()));
         });
-
-        return true;
     }
-
 
     private static boolean hasFlag(String[] args, String flag) {
         for (String a : args) {
