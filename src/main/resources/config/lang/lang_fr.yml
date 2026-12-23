@@ -995,6 +995,7 @@ admin:
     console-usage: "<red>Utilisation: /%label% <joueur></red>"
     others-no-permission: "<red>Vous n'avez pas la permission de vider l'inventaire d'autres joueurs.</red>"
     target-not-found: "<red>Joueur introuvable: <yellow>%target%</yellow></red>"
+    target-offline: "<red><yellow>%target%</yellow> est hors ligne, son inventaire ne peut pas être vidé d'ici.</red>"
     self:
       all-servers: "<green>Inventaire vidé sur tous les serveurs.</green>"
       this-server: "<green>Inventaire vidé sur ce serveur.</green>"

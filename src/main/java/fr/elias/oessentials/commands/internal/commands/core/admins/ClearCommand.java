@@ -5,6 +5,7 @@ import fr.elias.oessentials.platform.commands.OreoCommand;
 import fr.elias.oessentials.storage.api.PlayerLocator;
 import fr.elias.oessentials.sync.api.InventoryService;
 import fr.elias.oessentials.shared.Lang;
+import fr.elias.oessentials.shared.Uuids;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -24,9 +25,6 @@ public class ClearCommand implements OreoCommand {
 
     @Override
     public boolean execute(CommandSender sender, String label, String[] args) {
-
-        OEssentials plugin = OEssentials.get();
-        PlayerLocator directory = plugin.getPlayerLocator();
 
         InventoryService invService = Bukkit.getServicesManager()
                 .load(InventoryService.class);
@@ -73,7 +71,7 @@ public class ClearCommand implements OreoCommand {
 
         String targetName = args[0];
 
-        UUID targetUuid = directory.lookupUuidByName(targetName);
+        UUID targetUuid = resolveTargetId(targetName);
         if (targetUuid == null) {
             Lang.send(sender,
                     "admin.clear.target-not-found",
@@ -83,6 +81,13 @@ public class ClearCommand implements OreoCommand {
         }
 
         Player online = Bukkit.getPlayer(targetUuid);
+        if (online == null && invService == null) {
+            Lang.send(sender,
+                    "admin.clear.target-offline",
+                    "<red><yellow>%target%</yellow> is offline, their inventory can't be cleared from here.</red>",
+                    Map.of("target", targetName));
+            return true;
+        }
         if (online != null) {
             clearLiveInventory(online);
 
@@ -113,6 +118,19 @@ public class ClearCommand implements OreoCommand {
         }
 
         return true;
+    }
+
+    /** The network directory only exists with MongoDB. */
+    private static UUID resolveTargetId(String name) {
+        Player online = Bukkit.getPlayerExact(name);
+        if (online != null) return online.getUniqueId();
+
+        PlayerLocator directory = OEssentials.get().getPlayerLocator();
+        if (directory != null) {
+            UUID known = directory.lookupUuidByName(name);
+            if (known != null) return known;
+        }
+        return Uuids.resolve(name);
     }
 
     private void clearLiveInventory(Player p) {

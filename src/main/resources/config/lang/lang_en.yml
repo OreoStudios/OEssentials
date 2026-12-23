@@ -1006,6 +1006,7 @@ admin:
     console-usage: "<red>Usage: /%label% <player></red>"
     others-no-permission: "<red>You don't have permission to clear other players' inventories.</red>"
     target-not-found: "<red>Player not found: <yellow>%target%</yellow></red>"
+    target-offline: "<red><yellow>%target%</yellow> is offline, their inventory can't be cleared from here.</red>"
     self:
       all-servers: "<green>Inventory cleared on all servers.</green>"
       this-server: "<green>Inventory cleared on this server.</green>"
